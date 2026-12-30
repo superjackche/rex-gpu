@@ -1,0 +1,25 @@
+[package]
+name = "rex-gpu"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "60fps Retina GPU & unified LLM inference (vLLM / SGLang / 1CatRT) telemetry HUD for Rex terminal"
+repository = "https://github.com/superjackche/rex-gpu"
+keywords = ["rex", "gpu", "nvidia", "vllm", "sglang"]
+categories = ["command-line-utilities", "visualization"]
+
+[[bin]]
+name = "rex-gpu"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = { version = "1.0", default-features = false, features = ["zlib-rs"] }
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
