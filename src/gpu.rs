@@ -247,12 +247,6 @@ fn poll_via_ssh(host: &str) -> Result<Vec<GpuDevice>, String> {
             "ConnectTimeout=3",
             "-o",
             "StrictHostKeyChecking=accept-new",
-            "-o",
-            "ControlMaster=auto",
-            "-o",
-            "ControlPersist=60",
-            "-o",
-            "ControlPath=/tmp/rex-gpu-ssh-%C",
             host,
             COMPOUND_SMI_CMD,
         ])
