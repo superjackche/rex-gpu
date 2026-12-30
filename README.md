@@ -119,9 +119,9 @@ rex-gpu --gpu-host my-gpu-server --url http://127.0.0.1:8000
 
 | Key | Action |
 | --- | --- |
-| `↑` `↓` `←` `→` / `h` `j` `k` `l` / `0-9` | Select GPU to inspect its running processes |
-| `a` | Toggle between selected single GPU and `ALL` GPUs |
-| `PgUp` / `PgDn` | Scroll process table |
+| `↑` `↓` `←` `→` / `h` `j` `k` `l` / `0-9` / Click | Select GPU to inspect its running processes |
+| `a` / Click GPU or Processes header | Toggle between selected single GPU and `ALL` GPUs |
+| `PgUp` / `PgDn` / Mouse Wheel | Scroll process table (or cycle GPUs over the GPU matrix) |
 | `m` | Cycle chart metric (`auto` → `GPU%` → `Power W` → `tok/s`) |
 | `v` | Toggle 60fps dot-matrix (`DOT`) / solid bars (`BLK`) |
 | `[` / `]` | Adjust time window (`20s` / `40s` / `80s`) |

@@ -207,10 +207,19 @@ pub struct RenderConfig {
     pub demo_mode: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct UiHitmap {
+    /// (1-indexed row, 1-indexed col_start, 1-indexed col_end inclusive, gpu_idx)
+    pub gpu_cells: Vec<(usize, usize, usize, usize)>,
+    pub all_toggle_row: Option<usize>,
+    pub proc_start_row: usize,
+}
+
 pub struct RenderedFrame {
     pub lines: Vec<String>,
     pub wants_kitty: bool,
     pub kitty_overlay: Option<(usize, usize, String)>,
+    pub hitmap: UiHitmap,
 }
 
 fn format_badge(phase: Phase, engine_online: bool) -> String {
@@ -240,6 +249,7 @@ pub fn render_frame(
             lines: render_hud(st, gpus, gpu_err, gpu_enabled, cfg),
             wants_kitty: false,
             kitty_overlay: None,
+            hitmap: UiHitmap::default(),
         };
     }
     render_full(
@@ -482,6 +492,7 @@ fn render_full(
     cfg: &RenderConfig,
 ) -> RenderedFrame {
     let mut lines: Vec<String> = Vec::with_capacity(cfg.rows);
+    let mut hitmap = UiHitmap::default();
     let resolved_metric = cfg.chart_metric.resolve(st.engine_online);
     let badge_ansi = format_badge(st.badge_phase, st.engine_online);
 
@@ -849,6 +860,7 @@ fn render_full(
                 18,
             )
         };
+        hitmap.all_toggle_row = Some(lines.len() + 1);
         lines.push(spread_row(
             &[
                 (
@@ -871,6 +883,7 @@ fn render_full(
             let half = gpus.len().div_ceil(2);
             let col_w = (cfg.cols.saturating_sub(5)) / 2;
             let show_mem = col_w >= 49;
+            let mid_col = cfg.cols / 2;
             // Ensure selected GPU row is scrolled into view if > gpu_visible_rows
             let sel_row = cfg
                 .selected_gpu
@@ -888,7 +901,9 @@ fn render_full(
                 if i >= half {
                     break;
                 }
+                let row1 = lines.len() + 1;
                 let g0 = &gpus[i];
+                hitmap.gpu_cells.push((row1, 1, mid_col, g0.idx));
                 let left = format_gpu_cell(
                     g0,
                     st.sm_gpu_util
@@ -904,6 +919,9 @@ fn render_full(
                 );
                 let right = if i + half < gpus.len() {
                     let g1 = &gpus[i + half];
+                    hitmap
+                        .gpu_cells
+                        .push((row1, mid_col + 1, cfg.cols.max(mid_col + 1), g1.idx));
                     format_gpu_cell(
                         g1,
                         st.sm_gpu_util
@@ -950,7 +968,9 @@ fn render_full(
                 if i >= gpus.len() {
                     break;
                 }
+                let row1 = lines.len() + 1;
                 let g = &gpus[i];
+                hitmap.gpu_cells.push((row1, 1, cfg.cols.max(1), g.idx));
                 let util = st
                     .sm_gpu_util
                     .get(g.idx)
@@ -989,6 +1009,7 @@ fn render_full(
 
     // 7. Per-GPU Process Inspector Panel (fills all remaining vertical space cleanly!)
     lines.push(format!("{C_BORDER}{}{RESET}", "─".repeat(cfg.cols.max(10))));
+    hitmap.proc_start_row = lines.len() + 1;
 
     let (proc_title, visible_procs, selected_total_vram_mib): (String, Vec<&GpuProcess>, f64) =
         match cfg.selected_gpu {
@@ -1224,6 +1245,7 @@ fn render_full(
         lines,
         wants_kitty,
         kitty_overlay,
+        hitmap,
     }
 }
 

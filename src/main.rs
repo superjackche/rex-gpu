@@ -124,6 +124,47 @@ enum KeyEvent {
     Right,
     PageUp,
     PageDown,
+    MouseClick { col: usize, row: usize },
+    MouseWheelUp { row: usize },
+    MouseWheelDown { row: usize },
+}
+
+fn parse_input_bytes(slice: &[u8]) -> Option<KeyEvent> {
+    if slice.is_empty() {
+        return None;
+    }
+    if slice[0] == 0x1b && slice.len() >= 3 && slice[1] == b'[' {
+        // SGR mouse event: ESC [ < btn ; col ; row M/m
+        if slice[2] == b'<' {
+            let s = std::str::from_utf8(&slice[3..]).ok()?;
+            let term_idx = s.find(['M', 'm'])?;
+            let is_press = s.as_bytes()[term_idx] == b'M';
+            let mut parts = s[..term_idx].split(';');
+            let btn: u32 = parts.next()?.parse().ok()?;
+            let col: usize = parts.next()?.parse().ok()?;
+            let row: usize = parts.next()?.parse().ok()?;
+            if btn == 64 {
+                return Some(KeyEvent::MouseWheelUp { row });
+            }
+            if btn == 65 {
+                return Some(KeyEvent::MouseWheelDown { row });
+            }
+            if is_press && (btn & 0x03) == 0 && (btn & 32) == 0 {
+                return Some(KeyEvent::MouseClick { col, row });
+            }
+            return None;
+        }
+        return match slice[2] {
+            b'A' => Some(KeyEvent::Up),
+            b'B' => Some(KeyEvent::Down),
+            b'C' => Some(KeyEvent::Right),
+            b'D' => Some(KeyEvent::Left),
+            b'5' => Some(KeyEvent::PageUp),
+            b'6' => Some(KeyEvent::PageDown),
+            _ => None,
+        };
+    }
+    Some(KeyEvent::Char(slice[0]))
 }
 
 struct RawTerminal {
@@ -150,7 +191,7 @@ impl RawTerminal {
             None
         };
         let mut out = io::stdout().lock();
-        let _ = out.write_all(b"\x1b[?1049h\x1b[?25l");
+        let _ = out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h");
         let _ = out.flush();
         Self { fd, saved }
     }
@@ -169,30 +210,19 @@ impl RawTerminal {
         if n <= 0 || (pfd.revents & libc::POLLIN) == 0 {
             return None;
         }
-        let mut buf = [0u8; 8];
+        let mut buf = [0u8; 32];
         let r = unsafe { libc::read(self.fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
         if r <= 0 {
             return None;
         }
-        let slice = &buf[..r as usize];
-        if slice[0] == 0x1b && slice.len() >= 3 && slice[1] == b'[' {
-            return match slice[2] {
-                b'A' => Some(KeyEvent::Up),
-                b'B' => Some(KeyEvent::Down),
-                b'C' => Some(KeyEvent::Right),
-                b'D' => Some(KeyEvent::Left),
-                b'5' => Some(KeyEvent::PageUp),
-                b'6' => Some(KeyEvent::PageDown),
-                _ => None,
-            };
-        }
-        Some(KeyEvent::Char(slice[0]))
+        parse_input_bytes(&buf[..r as usize])
     }
 }
 
 impl Drop for RawTerminal {
     fn drop(&mut self) {
         let mut out = io::stdout().lock();
+        let _ = out.write_all(b"\x1b[?1006l\x1b[?1000l");
         let _ = out.write_all(kitty_delete_cmd().as_bytes());
         let _ = out.write_all(osc7501("idle", "rex-gpu", "stopped").as_bytes());
         let _ = out.write_all(b"\x1b[?2026l\x1b[?25h\x1b[?1049l");
@@ -660,6 +690,51 @@ fn main() {
                         proc_scroll = 0;
                     }
                 }
+                KeyEvent::MouseClick { col, row } => {
+                    if let Some(&(_, _, _, gpu_idx)) = rendered
+                        .hitmap
+                        .gpu_cells
+                        .iter()
+                        .find(|&&(r, c0, c1, _)| r == row && col >= c0 && col <= c1)
+                    {
+                        selected_gpu = Some(gpu_idx);
+                        proc_scroll = 0;
+                    } else if rendered.hitmap.all_toggle_row == Some(row)
+                        || (rendered.hitmap.proc_start_row > 0
+                            && row == rendered.hitmap.proc_start_row)
+                    {
+                        selected_gpu = if selected_gpu.is_some() {
+                            None
+                        } else {
+                            gpus.first().map(|g| g.idx)
+                        };
+                        proc_scroll = 0;
+                    }
+                }
+                KeyEvent::MouseWheelUp { row } => {
+                    if rendered.hitmap.proc_start_row > 0 && row >= rendered.hitmap.proc_start_row {
+                        proc_scroll = proc_scroll.saturating_sub(2);
+                    } else if !gpus.is_empty() {
+                        let cur = selected_gpu
+                            .and_then(|id| gpus.iter().position(|g| g.idx == id))
+                            .unwrap_or(0);
+                        let next = if cur > 0 { cur - 1 } else { gpus.len() - 1 };
+                        selected_gpu = Some(gpus[next].idx);
+                        proc_scroll = 0;
+                    }
+                }
+                KeyEvent::MouseWheelDown { row } => {
+                    if rendered.hitmap.proc_start_row > 0 && row >= rendered.hitmap.proc_start_row {
+                        proc_scroll = proc_scroll.saturating_add(2);
+                    } else if !gpus.is_empty() {
+                        let cur = selected_gpu
+                            .and_then(|id| gpus.iter().position(|g| g.idx == id))
+                            .unwrap_or(gpus.len() - 1);
+                        let next = (cur + 1) % gpus.len();
+                        selected_gpu = Some(gpus[next].idx);
+                        proc_scroll = 0;
+                    }
+                }
                 _ => {}
             }
         }
@@ -670,5 +745,28 @@ fn main() {
     }
     if let Some(gp) = gpu_poller {
         gp.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_sgr_mouse_click_and_wheel_events() {
+        assert!(matches!(
+            parse_input_bytes(b"\x1b[<0;85;14M"),
+            Some(KeyEvent::MouseClick { col: 85, row: 14 })
+        ));
+        // Button release ('m') should not double-trigger click
+        assert!(parse_input_bytes(b"\x1b[<0;85;14m").is_none());
+        assert!(matches!(
+            parse_input_bytes(b"\x1b[<64;40;22M"),
+            Some(KeyEvent::MouseWheelUp { row: 22 })
+        ));
+        assert!(matches!(
+            parse_input_bytes(b"\x1b[<65;40;22M"),
+            Some(KeyEvent::MouseWheelDown { row: 22 })
+        ));
     }
 }
