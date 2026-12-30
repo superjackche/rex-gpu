@@ -17,8 +17,8 @@ const C_AMBER: &str = "\x1b[38;2;251;191;36m";
 const C_CYAN: &str = "\x1b[38;2;56;189;248m";
 const C_VIOLET: &str = "\x1b[38;2;167;139;250m";
 const C_RED: &str = "\x1b[38;2;248;113;113m";
-const C_WHITE: &str = "\x1b[38;2;248;250;252m";
-const BG_SEL: &str = "\x1b[48;2;23;37;64m";
+const C_WHITE: &str = "\x1b[39m";
+const BG_SEL: &str = "\x1b[48;2;30;58;95m";
 
 const SPARK_BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
@@ -436,6 +436,13 @@ fn render_hud(
         let vram_tot: f64 = gpus.iter().map(|g| g.mem_total_gib).sum();
         let max_t = gpus.iter().map(|g| g.temp_c).max().unwrap_or(0);
         let n_procs: usize = gpus.iter().map(|g| g.processes.len()).sum();
+        let left_plain = format!(
+            "{}× {} {:4.1}% · {vram_used:5.1}/{vram_tot:4.0}G · {:4.0}W · {max_t}°C",
+            gpus.len(),
+            truncate_str(&gpu_name, 16),
+            st.sm_gpu_avg_util.value,
+            st.sm_gpu_total_w.value
+        );
         lines.push(spread_row(
             &[
                 (
@@ -446,11 +453,11 @@ fn render_hud(
                         st.sm_gpu_avg_util.value,
                         st.sm_gpu_total_w.value
                     ),
-                    48,
+                    left_plain.chars().count(),
                 ),
                 (
                     format!("{C_DIM}procs:{n_procs}  [m]chart [v]mode [q]quit{RESET}"),
-                    35,
+                    34,
                 ),
             ],
             cfg.cols,

@@ -138,7 +138,7 @@ function M.setup(opts)
         return { action = next_state, layer_id = layer.layer_id }
       end
 
-      local bounds = opts.hud_bounds or { 0.14, 0.02, 0.84, 0.28 }
+      local bounds = opts.hud_bounds or { 0.14, 0.02, 0.84, 0.14 }
       local res, lerr = rex.session.new_layer{
         window_id = win.window_id,
         bounds = bounds,

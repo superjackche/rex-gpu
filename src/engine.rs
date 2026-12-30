@@ -1017,27 +1017,30 @@ fn probe_engine(
         EnginePreference::Auto | EnginePreference::Vllm | EnginePreference::Sglang
     );
 
-    // If URL explicitly points to /v1/1cat/status, check 1CatRT first
-    let explicit_onecat = url
-        .explicit_path
-        .as_deref()
-        .map(|p| p.contains("1cat"))
-        .unwrap_or(false);
-
-    if explicit_onecat && try_onecat {
+    // Check /v1/1cat/status first: 1CatRT also exposes a Prometheus-compatible /metrics
+    // endpoint with vllm: prefixes, whereas real vLLM / SGLang return 404 for /v1/1cat/status.
+    if try_onecat {
         let p = url
             .explicit_path
-            .clone()
+            .as_deref()
+            .filter(|s| s.contains("1cat"))
+            .map(|s| s.to_string())
             .unwrap_or_else(|| url.path_for("/v1/1cat/status"));
         if let Some((200, body)) = client.get(&p, Duration::from_millis(600))
             && let Ok(st) = serde_json::from_str::<OneCatStatus>(&body)
+            && (st.model.is_some() || st.inference.is_some() || st.scheduler.is_some())
         {
             return Some((EngineKind::OneCat, Some(onecat_to_unified(st, None))));
         }
     }
 
     if try_prom {
-        let mp = url.path_for("/metrics");
+        let mp = url
+            .explicit_path
+            .as_deref()
+            .filter(|s| s.contains("metrics"))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| url.path_for("/metrics"));
         if let Some((200, body)) = client.get(&mp, Duration::from_millis(600)) {
             if body.contains("vllm:") {
                 let prom = parse_prometheus(&body);
@@ -1051,15 +1054,6 @@ fn probe_engine(
                 let s = prom_to_unified(EngineKind::Sglang, &prom, &mut h, "", false);
                 return Some((EngineKind::Sglang, Some(s)));
             }
-        }
-    }
-
-    if try_onecat && !explicit_onecat {
-        let p = url.path_for("/v1/1cat/status");
-        if let Some((200, body)) = client.get(&p, Duration::from_millis(600))
-            && let Ok(st) = serde_json::from_str::<OneCatStatus>(&body)
-        {
-            return Some((EngineKind::OneCat, Some(onecat_to_unified(st, None))));
         }
     }
 
